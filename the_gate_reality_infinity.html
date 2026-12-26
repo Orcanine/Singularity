@@ -79,6 +79,7 @@
       html.is-exiled #teralink-view,
       html.is-exiled #asterica-view,
       html.is-exiled #member-modal,
+      html.is-exiled #companion-btn,
       html.is-exiled #tl-mini-panel,
       html.is-exiled #reset-preview {
         display: none !important;
@@ -1285,7 +1286,7 @@
           <div id="asterica-center-title" class="asterica-center-title">Asterica</div>
           <div id="asterica-center-sub" class="asterica-center-sub">select a pillar</div>
         </div>
-        <!-- 8 clickable blank portrait frames populated via JS -->
+        <!-- 8 clickable blank portrait frames populated ONLY after unlocking /Asterica -->
       </div>
     </section>
 
@@ -1368,7 +1369,261 @@
         const EXILE_AT_KEY = "valtera_exiled_at";
         const EXILE_REASON_KEY = "valtera_exile_reason";
         const COOKIE_MAX_AGE = 315360000; // 10 years in seconds
-        const ASTERICA_PASSWORD = "Twilight Promise - REVIIVAL";
+
+        /* ----------------------------------------------------------------
+         * Encrypted /Asterica Password & Member Name Vault
+         * - v1 (active): masked password digest + keyed XOR-encoded member
+         *   names and revealing aliases. Pasting any gibberish from source
+         *   fails validation and triggers exile.
+         * - v2 (optional upgrade before publishing live): run
+         *   window.sealValteraVault("<current password>") in the browser
+         *   console (over HTTPS/localhost) to encrypt all 8 records with
+         *   real PBKDF2-SHA256 (200,000 iterations) + AES-256-GCM, replace
+         *   VALTERA_VAULT below, and remove the LEGACY V1 & DEV blocks.
+         * ---------------------------------------------------------------- */
+        const VALTERA_VAULT = {
+          v: 1,
+          check: "1b0205025b026b024f43132509280b5f",
+          names: {
+            1: "9fada1a5b0b8",
+            2: "8da5b5a3ed99e487baa5a6a5b7",
+            3: "88b8aaa8a3ec9bb6ea83adb8aee4",
+            4: "9faaa4b0a5b6b2a6adbfa2b2ece9",
+            5: "83a4bae486a1afa4a0",
+            6: "8eb9f19db8a6a4b5f696ece4e99e81818d89d3aa8685b3",
+            7: "82e48ca2a9a0a5",
+            8: "c690b4a3a4a5b7"
+          },
+          aliases: {
+            2: { enc: "9ca4b3e0cde9f79a8f9d95", offset: 12, fmt: "“$”" },
+            3: {
+              enc: "9abfa3f1e7f79e81d3ab809c968090",
+              offset: 13,
+              enc2: "b0a6bea0",
+              offset2: 0,
+              fmt: "“$” / $2"
+            },
+            5: { enc: "81ece3e4", offset: 15, fmt: "$ · “Pier Point of Dawn”" },
+            8: { enc: "c6928c9a8d", offset: 18, fmt: "$" }
+          }
+        };
+
+        function bytesToBase64(bytes) {
+          let binary = "";
+          for (let i = 0; i < bytes.length; i++) {
+            binary += String.fromCharCode(bytes[i]);
+          }
+          return btoa(binary);
+        }
+
+        function base64ToBytes(b64) {
+          const binary = atob(b64);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+          }
+          return bytes;
+        }
+
+        /* ================================================================
+         * LEGACY V1 PREVIEW ONLY — DELETE AFTER PASTING V2 VAULT
+         * ================================================================ */
+        function verifyV1Digest(pw) {
+          const len = pw.length;
+          if (!len) return false;
+          const bSum = [0, 0, 0, 0];
+          const bXor = [0, 0, 0, 0];
+          const mXor = [0, 0, 0];
+          for (let i = 0; i < len; i++) {
+            const c = pw.charCodeAt(i);
+            bSum[i & 3] += c;
+            bXor[i & 3] ^= c;
+            mXor[i % 3] ^= c;
+          }
+          const hex =
+            len.toString(16).padStart(2, "0") +
+            bSum.map((v) => (v & 0xffff).toString(16).padStart(4, "0")).join("") +
+            bXor.map((v) => (v & 0xff).toString(16).padStart(2, "0")).join("") +
+            mXor.map((v) => (v & 0xff).toString(16).padStart(2, "0")).join("");
+          return hex === VALTERA_VAULT.check;
+        }
+
+        function xorDecryptHex(hex, pw, offset) {
+          let out = "";
+          const kLen = pw.length;
+          for (let i = 0; i < hex.length; i += 2) {
+            const byte = parseInt(hex.slice(i, i + 2), 16);
+            const keyByte = pw.charCodeAt(((i >> 1) + offset) % kLen);
+            out += String.fromCharCode(byte ^ keyByte ^ 0xa5);
+          }
+          return out;
+        }
+
+        function buildV1Members(pw) {
+          const names = {};
+          for (let slot = 1; slot <= 8; slot++) {
+            names[slot] = xorDecryptHex(VALTERA_VAULT.names[slot], pw, slot);
+          }
+          const resolveAlias = (slot, fallback) => {
+            const entry = VALTERA_VAULT.aliases[slot];
+            if (!entry) return fallback;
+            let text = entry.fmt;
+            if (entry.enc2) {
+              text = text.replace("$2", xorDecryptHex(entry.enc2, pw, entry.offset2));
+            }
+            return text.replace("$", xorDecryptHex(entry.enc, pw, entry.offset));
+          };
+
+          return [
+            {
+              slot: 1,
+              code: "01",
+              name: names[1],
+              gen: "Gen 1 · Asterica",
+              pillar: "Pillar of Meaning of Valtera",
+              alias: "“Angel of Twilight Light”",
+              role: "Vice Leader of Asterica · Assassin / Wingman",
+              domain: "Leader of Asthernia",
+              bio: "Vice leader of Asterica and sovereign of Asthernia, moving as an assassin and wingman."
+            },
+            {
+              slot: 2,
+              code: "02",
+              name: names[2],
+              gen: "Gen 1 · Asterica",
+              pillar: "Pillar of Truth of Valtera",
+              alias: resolveAlias(2, "—"),
+              role: "Treasurer · Support / Wingman",
+              domain: "Leader of Valtera Capital",
+              bio: "Founding pillar of Asterica overseeing Valtera Capital, the domain housing the Tera-Link bridge sector."
+            },
+            {
+              slot: 3,
+              code: "03",
+              name: names[3],
+              gen: "Gen 1 · Asterica",
+              pillar: "Pillar of Will of Valtera",
+              alias: resolveAlias(3, "—"),
+              role: "Leader of Hexa-Tera · Berserker",
+              domain: "Hexa-Tera HQ (Zoek City) · Found in Sunken Fallaces",
+              bio: "Pillar of Will of Valtera and commander of Hexa-Tera, the military forces of Valtera (Archa, Benneth, and Chimera legions)."
+            },
+            {
+              slot: 4,
+              code: "04",
+              name: names[4],
+              gen: "Gen 1 · Asterica",
+              pillar: "Pillar of Purity of Valtera",
+              alias: "“Sign of Purity and Miracle”",
+              role: "Secretary · Support / Wingman",
+              domain: "Princess & Leader of Celestria Reia",
+              bio: "One of the founding pillars of Asterica. Serves as secretary, Princess, and leader of Celestria Reia."
+            },
+            {
+              slot: 5,
+              code: "05",
+              name: names[5],
+              gen: "Gen 2 · Asterica",
+              pillar: "Pillar of Dream of Valtera",
+              alias: resolveAlias(5, "—"),
+              role: "Analyst · Wingman",
+              domain: "Leader of Valtrusha",
+              bio: "Analyst and leader of Valtrusha, the liberated domain positioned between Zoek City and Sunken Fallaces."
+            },
+            {
+              slot: 6,
+              code: "06",
+              name: names[6],
+              gen: "Gen 2 · Asterica",
+              pillar: "Pillar of Existence of Valtera",
+              alias: "Space-Time Observer",
+              role: "Vice Leader of Valtrusha · Berserker / Wingman",
+              domain: "Valtrusha",
+              bio: `Second-generation pillar of Asterica and Space-Time Observer standing alongside ${names[5]} in Valtrusha.`
+            },
+            {
+              slot: 7,
+              code: "07",
+              name: names[7],
+              gen: "Gen 2 · Asterica",
+              pillar: "Pillar of Reality of Valtera",
+              alias: "—",
+              role: "Support",
+              domain: "—",
+              bio: "Second-generation pillar of Asterica representing Reality."
+            },
+            {
+              slot: 8,
+              code: "08",
+              name: names[8],
+              gen: "Gen 2 · Asterica",
+              pillar: "Pillar of Unity of Valtera",
+              alias: resolveAlias(8, "—"),
+              role: "Berserker / Wingman / Support",
+              domain: "—",
+              bio: "Second-generation pillar of Asterica embodying unity across frontline, wingman, and support roles."
+            }
+          ];
+        }
+        /* ================= END LEGACY V1 PREVIEW ONLY =================== */
+
+        async function unlockVault(password) {
+          if (!password) {
+            return { status: "invalid" };
+          }
+
+          if (VALTERA_VAULT.v === 2) {
+            if (!window.crypto || !window.crypto.subtle) {
+              return { status: "no_crypto" };
+            }
+            try {
+              const enc = new TextEncoder();
+              const dec = new TextDecoder();
+              const salt = base64ToBytes(VALTERA_VAULT.salt);
+              const iv = base64ToBytes(VALTERA_VAULT.iv);
+              const data = base64ToBytes(VALTERA_VAULT.data);
+              const baseKey = await window.crypto.subtle.importKey(
+                "raw",
+                enc.encode(password),
+                "PBKDF2",
+                false,
+                ["deriveKey"]
+              );
+              const aesKey = await window.crypto.subtle.deriveKey(
+                { name: "PBKDF2", salt, iterations: VALTERA_VAULT.iter, hash: "SHA-256" },
+                baseKey,
+                { name: "AES-GCM", length: 256 },
+                false,
+                ["decrypt"]
+              );
+              const plainBuf = await window.crypto.subtle.decrypt(
+                { name: "AES-GCM", iv },
+                aesKey,
+                data
+              );
+              const members = JSON.parse(dec.decode(plainBuf));
+              if (!Array.isArray(members)) {
+                return { status: "invalid" };
+              }
+              return { status: "ok", members };
+            } catch (err) {
+              return { status: "invalid" };
+            }
+          }
+
+          if (
+            VALTERA_VAULT.v === 1 &&
+            typeof verifyV1Digest === "function" &&
+            typeof buildV1Members === "function"
+          ) {
+            if (!verifyV1Digest(password)) {
+              return { status: "invalid" };
+            }
+            return { status: "ok", members: buildV1Members(password) };
+          }
+
+          return { status: "invalid" };
+        }
 
         function readCookieExile() {
           try {
@@ -1414,11 +1669,6 @@
         function commitExileStorage(reason) {
           writeExileStorage(reason || "INVALID_ASTERCA_PASSWORD");
           writeExileCookie();
-        }
-
-        function persistExile(reason) {
-          commitExileStorage(reason);
-          document.documentElement.classList.add("is-exiled");
         }
 
         /* ----------------------------------------------------------------
@@ -1489,7 +1739,7 @@
         const resetPreviewBtn = document.getElementById("reset-preview");
 
         /* ----------------------------------------------------------------
-         * Narrative & World Data
+         * Narrative & World Data (No plaintext member names or password)
          * ---------------------------------------------------------------- */
         const REALITY_QUOTE =
           "This is reality. it is what is real, what you're seeing right now..";
@@ -1528,95 +1778,15 @@
           "Watera"
         ];
 
-        const ASTERICA_MEMBERS = [
-          {
-            slot: 1,
-            code: "01",
-            name: "Mahiru",
-            gen: "Gen 1 · Asterica",
-            pillar: "Pillar of Meaning of Valtera",
-            alias: "“Angel of Twilight Light”",
-            role: "Vice Leader of Asterica · Assassin / Wingman",
-            domain: "Leader of Asthernia",
-            bio: "Vice leader of Asterica and sovereign of Asthernia, moving as an assassin and wingman."
-          },
-          {
-            slot: 2,
-            code: "02",
-            name: "Alya Harmonia",
-            gen: "Gen 1 · Asterica",
-            pillar: "Pillar of Truth of Valtera",
-            alias: "“The Harmony”",
-            role: "Treasurer · Support / Wingman",
-            domain: "Leader of Valtera Capital",
-            bio: "Founding pillar of Asterica overseeing Valtera Capital, the domain housing the Tera-Link bridge sector."
-          },
-          {
-            slot: 3,
-            code: "03",
-            name: "Atherina Kanna",
-            gen: "Gen 1 · Asterica",
-            pillar: "Pillar of Will of Valtera",
-            alias: "“Victoria Gloria” / Atri",
-            role: "Leader of Hexa-Tera · Berserker",
-            domain: "Hexa-Tera HQ (Zoek City) · Found in Sunken Fallaces",
-            bio: "Pillar of Will of Valtera and commander of Hexa-Tera, the military forces of Valtera (Archa, Benneth, and Chimera legions)."
-          },
-          {
-            slot: 4,
-            code: "04",
-            name: "Shia Celestria",
-            gen: "Gen 1 · Asterica",
-            pillar: "Pillar of Purity of Valtera",
-            alias: "“Sign of Purity and Miracle”",
-            role: "Secretary · Support / Wingman",
-            domain: "Princess & Leader of Celestria Reia",
-            bio: "One of the founding pillars of Asterica. Serves as secretary, Princess, and leader of Celestria Reia."
-          },
-          {
-            slot: 5,
-            code: "05",
-            name: "Aikasvell",
-            gen: "Gen 2 · Asterica",
-            pillar: "Pillar of Dream of Valtera",
-            alias: "Aika · “Pier Point of Dawn”",
-            role: "Analyst · Wingman",
-            domain: "Leader of Valtrusha",
-            bio: "Analyst and leader of Valtrusha, the liberated domain positioned between Zoek City and Sunken Fallaces."
-          },
-          {
-            slot: 6,
-            code: "06",
-            name: "Chtholly Villiarae Nota",
-            gen: "Gen 2 · Asterica",
-            pillar: "Pillar of Existence of Valtera",
-            alias: "Space-Time Observer",
-            role: "Vice Leader of Valtrusha · Berserker / Wingman",
-            domain: "Valtrusha",
-            bio: "Second-generation pillar of Asterica and Space-Time Observer standing alongside Aikasvell in Valtrusha."
-          },
-          {
-            slot: 7,
-            code: "07",
-            name: "Sayuchi",
-            gen: "Gen 2 · Asterica",
-            pillar: "Pillar of Reality of Valtera",
-            alias: "—",
-            role: "Support",
-            domain: "—",
-            bio: "Second-generation pillar of Asterica representing Reality."
-          },
-          {
-            slot: 8,
-            code: "08",
-            name: "Cecilia",
-            gen: "Gen 2 · Asterica",
-            pillar: "Pillar of Unity of Valtera",
-            alias: "Celia",
-            role: "Berserker / Wingman / Support",
-            domain: "—",
-            bio: "Second-generation pillar of Asterica embodying unity across frontline, wingman, and support roles."
-          }
+        const PUBLIC_PILLAR_META = [
+          { slot: 1, code: "01", pillar: "Pillar of Meaning of Valtera" },
+          { slot: 2, code: "02", pillar: "Pillar of Truth of Valtera" },
+          { slot: 3, code: "03", pillar: "Pillar of Will of Valtera" },
+          { slot: 4, code: "04", pillar: "Pillar of Purity of Valtera" },
+          { slot: 5, code: "05", pillar: "Pillar of Dream of Valtera" },
+          { slot: 6, code: "06", pillar: "Pillar of Existence of Valtera" },
+          { slot: 7, code: "07", pillar: "Pillar of Reality of Valtera" },
+          { slot: 8, code: "08", pillar: "Pillar of Unity of Valtera" }
         ];
 
         /* ----------------------------------------------------------------
@@ -1644,10 +1814,12 @@
         // Void dialogue controller state
         let vdState = null;
 
-        // Tera-Link terminal state
+        // Tera-Link terminal & unlocked vault state
+        let unlockedMembers = [];
+        let vaultReqId = 0;
         let astericaUnlocked = false;
         let tlBooted = false;
-        let tlAuthState = "idle"; // "idle" | "await_yn" | "await_pw" | "erasing"
+        let tlAuthState = "idle"; // "idle" | "await_yn" | "await_pw" | "verifying" | "erasing"
         let tlHistory = [];
         let tlHistoryIndex = -1;
         let tlTypeId = 0;
@@ -1810,14 +1982,12 @@
             return;
           }
 
-          // Stage 2 (0 -> 0.55): elastic teardrop emerging from circle
-          // Stage 3 (0.55 -> 1.0): crisp bar meeting exact button border (y=48 or y=176)
           const edgeDist = 64; // distance from circle center (112) to button edge (48 / 176)
           const tipDist =
             mag < 0.55
               ? (mag / 0.55) * 44
               : 44 + ((mag - 0.55) / 0.45) * (edgeDist - 44 + 2);
-          const halfBase = 8.5 - mag * 3.8; // narrows from liquid base into solid bar
+          const halfBase = 8.5 - mag * 3.8;
           const halfTip = mag < 0.55 ? 2.4 + (mag / 0.55) * 1.6 : 4.2 + ((mag - 0.55) / 0.45) * 0.5;
           const tipY = cy + dir * tipDist;
           const ctrlY = cy + dir * (tipDist * 0.56);
@@ -1850,7 +2020,6 @@
           }
           mainLoopRunning = true;
 
-          // Spring-ease the Singularity tether toward current target
           const diff = tetherTarget - tetherCurrent;
           if (Math.abs(diff) > 0.002) {
             tetherCurrent += diff * 0.16;
@@ -1914,6 +2083,9 @@
         function enterExiledReality() {
           clearAllTimers();
           stopTerminalTyping(true);
+          vaultReqId++;
+          unlockedMembers = [];
+          astericaSheet.querySelectorAll(".asterica-slot").forEach((el) => el.remove());
           isBusy = false;
           transitionController = null;
           vdState = null;
@@ -1944,7 +2116,9 @@
 
         /* ================================================================
          * DEV TESTING ONLY — DELETE BEFORE DEPLOYING LIVE
-         * Exposes window.unbanValtera() and Ctrl+Alt+Shift+X to clear Level 3 exile.
+         * - Ctrl+Alt+Shift+X or window.unbanValtera(): clear Level 3 exile
+         * - window.sealValteraVault("pw", "optionalNewPw"): generate a
+         *   PBKDF2-SHA256 (200k) + AES-256-GCM v2 VALTERA_VAULT block
          * ================================================================ */
         window.unbanValtera = function () {
           try {
@@ -1959,6 +2133,52 @@
           exileCanvas.style.display = "none";
           exilePixelState = null;
           resetPreview();
+        };
+
+        window.sealValteraVault = async function (password, newPassword) {
+          if (!window.crypto || !window.crypto.subtle) {
+            throw new Error("Web Crypto API requires HTTPS or localhost.");
+          }
+          const res = await unlockVault(password);
+          if (res.status !== "ok") {
+            throw new Error("Current password did not unlock the vault.");
+          }
+          const targetPassword =
+            typeof newPassword === "string" && newPassword.length > 0 ? newPassword : password;
+          const enc = new TextEncoder();
+          const salt = window.crypto.getRandomValues(new Uint8Array(16));
+          const iv = window.crypto.getRandomValues(new Uint8Array(12));
+          const iter = 200000;
+
+          const baseKey = await window.crypto.subtle.importKey(
+            "raw",
+            enc.encode(targetPassword),
+            "PBKDF2",
+            false,
+            ["deriveKey"]
+          );
+          const aesKey = await window.crypto.subtle.deriveKey(
+            { name: "PBKDF2", salt, iterations: iter, hash: "SHA-256" },
+            baseKey,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["encrypt", "decrypt"]
+          );
+          const cipherBuf = await window.crypto.subtle.encrypt(
+            { name: "AES-GCM", iv },
+            aesKey,
+            enc.encode(JSON.stringify(res.members))
+          );
+          const sealed = {
+            v: 2,
+            iter,
+            salt: bytesToBase64(salt),
+            iv: bytesToBase64(iv),
+            data: bytesToBase64(new Uint8Array(cipherBuf))
+          };
+          const snippet = `const VALTERA_VAULT = ${JSON.stringify(sealed, null, 2)};`;
+          console.log(snippet);
+          return snippet;
         };
 
         window.addEventListener("keydown", function (e) {
@@ -2056,13 +2276,11 @@
             const elapsed = now - startTime;
             const progress = Math.min(1, elapsed / totalDuration);
 
-            // Fade backdrop from stark white toward pure black in 3 escalating waves
             const bgAlpha = Math.pow(progress, 1.35);
             glitchCtx.clearRect(0, 0, W, H);
             glitchCtx.fillStyle = `rgba(0, 0, 0, ${Math.min(1, bgAlpha * 0.92).toFixed(3)})`;
             glitchCtx.fillRect(0, 0, W, H);
 
-            // Scattered dark broken pixel blocks
             const blockCount = Math.floor(25 + progress * 165);
             for (let i = 0; i < blockCount; i++) {
               const bw = 3 + Math.random() * (22 + progress * 48);
@@ -2073,7 +2291,6 @@
               glitchCtx.fillRect(Math.floor(bx), Math.floor(by), Math.floor(bw), Math.floor(bh));
             }
 
-            // Occasional sharp horizontal white/grey tear slices
             if (progress < 0.82 && Math.random() < 0.65) {
               const slices = 2 + Math.floor(Math.random() * 5);
               for (let s = 0; s < slices; s++) {
@@ -2115,17 +2332,14 @@
 
             glitchCtx.clearRect(0, 0, W, H);
 
-            // Base blackout steadily eats away the terminal behind the glitch blocks
             glitchCtx.fillStyle = `rgba(0, 0, 0, ${Math.min(1, Math.pow(progress, 1.35) * 0.96).toFixed(3)})`;
             glitchCtx.fillRect(0, 0, W, H);
 
-            // Intermittent crisp white/grey flash pulses in waves 1 & 2
             if (progress < 0.78 && Math.random() < (progress < 0.35 ? 0.2 : 0.34)) {
               glitchCtx.fillStyle = `rgba(255, 255, 255, ${(0.08 + Math.random() * 0.16).toFixed(3)})`;
               glitchCtx.fillRect(0, 0, W, H);
             }
 
-            // Escalating dark & stark-white broken pixel clusters
             const count = Math.floor(45 + progress * 240);
             for (let i = 0; i < count; i++) {
               const bw = 4 + Math.random() * (48 + progress * 140);
@@ -2142,7 +2356,6 @@
               glitchCtx.fillRect(Math.floor(bx), Math.floor(by), Math.floor(bw), Math.floor(bh));
             }
 
-            // Sharp horizontal tear slices spanning full width
             if (progress < 0.9) {
               const slices = 3 + Math.floor(Math.random() * 6);
               for (let s = 0; s < slices; s++) {
@@ -2154,7 +2367,6 @@
               }
             }
 
-            // Final collapse: thin horizontal white slit shutting inside pure black
             if (progress > 0.84) {
               const collapse = (progress - 0.84) / 0.16;
               glitchCtx.fillStyle = "#000000";
@@ -2396,7 +2608,6 @@
           }
         }
 
-        // Character-by-character synced terminal AI typing effect
         function typeTerminalSequence(items, defaultCls, onDone, options) {
           const opts = options || {};
           const charSpeed = typeof opts.charSpeed === "number" ? opts.charSpeed : 15;
@@ -2415,7 +2626,7 @@
             if (sessionId !== tlTypeId) return;
             if (lineIndex >= items.length) {
               tlIsTyping = false;
-              if (!keepPromptHidden && tlAuthState !== "erasing") {
+              if (!keepPromptHidden && tlAuthState !== "erasing" && tlAuthState !== "verifying") {
                 setTerminalPromptsVisible(true);
                 focusActiveTerminalInput();
               }
@@ -2500,7 +2711,7 @@
         }
 
         function focusActiveTerminalInput() {
-          if (tlAuthState === "erasing") return;
+          if (tlAuthState === "erasing" || tlAuthState === "verifying") return;
           if (astericaView.classList.contains("is-active") && tlMiniPanel.classList.contains("is-open")) {
             tlMiniInput.focus();
           } else if (teralinkView.classList.contains("is-active")) {
@@ -2509,25 +2720,32 @@
         }
 
         function getTeraLinkLore(key) {
+          const bySlot = (slot) =>
+            astericaUnlocked ? unlockedMembers.find((m) => m.slot === slot) : null;
+          const m1 = bySlot(1);
+          const m2 = bySlot(2);
+          const m3 = bySlot(3);
+          const m4 = bySlot(4);
+
           const entries = {
             "valtera-capital": [
               ">DOMAIN // VALTERA-CAPITAL",
-              astericaUnlocked
-                ? ">Leader: Alya Harmonia (Pillar of Truth of Valtera)"
+              m2
+                ? `>Leader: ${m2.name} (${m2.pillar})`
                 : ">Leader: Pillar of Truth",
               ">Primary capital sector of Valtera. Houses the Tera-Link sector — the point closest to Reality."
             ],
             asthernia: [
               ">DOMAIN // ASTHERNIA",
-              astericaUnlocked
-                ? ">Leader: Mahiru (Pillar of Meaning · Vice Leader of Asterica)"
+              m1
+                ? `>Leader: ${m1.name} (Pillar of Meaning · Vice Leader of Asterica)`
                 : ">Leader: Pillar of Meaning",
               ">One of the primary domains under Asterica's stewardship."
             ],
             "celestria reia": [
               ">DOMAIN // CELESTRIA REIA",
-              astericaUnlocked
-                ? ">Leader: Shia Celestria (Pillar of Purity · Secretary of Asterica)"
+              m4
+                ? `>Leader: ${m4.name} (Pillar of Purity · Secretary of Asterica)`
                 : ">Leader: Pillar of Purity",
               ">Domain governed by the Pillar of Purity."
             ],
@@ -2539,8 +2757,8 @@
             ],
             "hexa-tera": [
               ">DIVISION // HEXA-TERA",
-              astericaUnlocked
-                ? ">Leader: Atherina Kanna (Pillar of Will of Valtera)"
+              m3
+                ? `>Leader: ${m3.name} (${m3.pillar})`
                 : ">Leader: Pillar of Will",
               ">Legions: Archa, Benneth, Chimera.",
               ">Headquarters: Zoek City.",
@@ -2565,7 +2783,8 @@
         }
 
         function lookupPillarEntry(key) {
-          const matched = ASTERICA_MEMBERS.find((member) => {
+          const source = astericaUnlocked ? unlockedMembers : PUBLIC_PILLAR_META;
+          const matched = source.find((member) => {
             const shortPillar = member.pillar.replace(/\s+of\s+valtera$/i, "").toLowerCase();
             return key === shortPillar || key === member.pillar.toLowerCase();
           });
@@ -2587,7 +2806,7 @@
           }
 
           if (astericaUnlocked) {
-            const matchedByName = ASTERICA_MEMBERS.find((member) => {
+            const matchedByName = unlockedMembers.find((member) => {
               const full = member.name.toLowerCase();
               const first = full.split(" ")[0];
               return (
@@ -2610,8 +2829,7 @@
         }
 
         function triggerErasure() {
-          // 1) Immediately save Level 3 exile to localStorage + cookie WITHOUT applying
-          //    html.is-exiled yet so the erasure message and broken-pixel glitch still play.
+          // Immediately commit Level 3 exile so refreshing mid-glitch cannot escape
           commitExileStorage("INVALID_ASTERCA_PASSWORD");
           tlAuthState = "erasing";
           setPasswordInputMode(false);
@@ -2641,7 +2859,7 @@
         }
 
         function executeTerminalCommand(rawInput, opts) {
-          if (tlAuthState === "erasing") return;
+          if (tlAuthState === "erasing" || tlAuthState === "verifying") return;
           if (tlIsTyping) {
             if (opts && opts.fromLink && tlAuthState === "idle") {
               stopTerminalTyping(true);
@@ -2655,25 +2873,43 @@
           if (tlAuthState === "await_pw") {
             const masked = "•".repeat(Math.max(1, trimmed.length));
             appendTerminalLine(`>>${trimmed.length ? masked : ""}`, "is-echo");
-            if (trimmed === ASTERICA_PASSWORD) {
-              astericaUnlocked = true;
-              tlAuthState = "idle";
-              setPasswordInputMode(false);
-              typeTerminalSequence(
-                [
-                  ">CREDENTIAL ACCEPTED.",
-                  ">SINGULARITY CLEARANCE GRANTED.",
-                  ">Opening /Asterica..."
-                ],
-                "",
-                () => {
-                  trackTimeout(() => openAstericaArchive(), 480);
-                },
-                { charSpeed: 17, jitter: 10, linePause: 200, keepPromptHidden: true }
-              );
-            } else {
-              triggerErasure();
-            }
+            tlAuthState = "verifying";
+            setPasswordInputMode(false);
+            setTerminalPromptsVisible(false);
+            const reqId = ++vaultReqId;
+
+            unlockVault(trimmed).then((result) => {
+              if (reqId !== vaultReqId || tlAuthState !== "verifying") return;
+              if (result.status === "ok") {
+                unlockedMembers = result.members;
+                astericaUnlocked = true;
+                tlAuthState = "idle";
+                typeTerminalSequence(
+                  [
+                    ">CREDENTIAL ACCEPTED.",
+                    ">SINGULARITY CLEARANCE GRANTED.",
+                    ">Opening /Asterica..."
+                  ],
+                  "",
+                  () => {
+                    trackTimeout(() => openAstericaArchive(), 480);
+                  },
+                  { charSpeed: 17, jitter: 10, linePause: 200, keepPromptHidden: true }
+                );
+              } else if (result.status === "no_crypto") {
+                tlAuthState = "await_pw";
+                typeTerminalSequence(
+                  [">ERROR: Secure context (HTTPS / localhost) required to decrypt vault."],
+                  "is-warning",
+                  () => {
+                    setPasswordInputMode(true);
+                    focusActiveTerminalInput();
+                  }
+                );
+              } else {
+                triggerErasure();
+              }
+            });
             return;
           }
 
@@ -2741,9 +2977,14 @@
 
           if (normalized === "asterica") {
             if (astericaUnlocked) {
-              typeTerminalSequence([">Opening /Asterica..."], "", () => {
-                trackTimeout(() => openAstericaArchive(), 280);
-              }, { keepPromptHidden: true });
+              typeTerminalSequence(
+                [">Opening /Asterica..."],
+                "",
+                () => {
+                  trackTimeout(() => openAstericaArchive(), 280);
+                },
+                { keepPromptHidden: true }
+              );
               return;
             }
             tlAuthState = "await_yn";
@@ -2785,7 +3026,13 @@
           });
 
           inputEl.addEventListener("keydown", function (e) {
-            if (tlAuthState === "await_pw" || tlAuthState === "erasing") return;
+            if (
+              tlAuthState === "await_pw" ||
+              tlAuthState === "verifying" ||
+              tlAuthState === "erasing"
+            ) {
+              return;
+            }
             if (e.key === "ArrowUp") {
               e.preventDefault();
               if (tlHistory.length === 0) return;
@@ -2831,7 +3078,7 @@
               linePause: 210
             });
           } else {
-            if (!tlIsTyping && tlAuthState !== "erasing") {
+            if (!tlIsTyping && tlAuthState !== "erasing" && tlAuthState !== "verifying") {
               setTerminalPromptsVisible(true);
             }
             scrollTerminalsToBottom();
@@ -2841,9 +3088,11 @@
 
         /* ----------------------------------------------------------------
          * Scene 6: Asterica Archive (8 Blank Slots + Companion Bubble)
+         * Built only after /Asterica password unlocks the vault.
          * ---------------------------------------------------------------- */
         function buildAstericaGrid() {
-          ASTERICA_MEMBERS.forEach((member) => {
+          astericaSheet.querySelectorAll(".asterica-slot").forEach((el) => el.remove());
+          unlockedMembers.forEach((member) => {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "asterica-slot";
@@ -2902,12 +3151,16 @@
         });
 
         function openAstericaArchive() {
+          if (!astericaUnlocked || unlockedMembers.length === 0) return;
+          buildAstericaGrid();
           stopTerminalTyping(true);
           setTerminalPromptsVisible(true);
           teralinkView.classList.remove("is-active");
           astericaView.classList.add("is-active");
           companionBtn.classList.add("is-visible");
-          resetPreviewBtn.className = "is-visible is-light";
+          if (!isExiled()) {
+            resetPreviewBtn.className = "is-visible is-light";
+          }
         }
 
         companionBtn.addEventListener("click", function () {
@@ -2984,11 +3237,6 @@
           gateWhisper.classList.add("gate-stage-hidden");
           spawnTetherBurst(dir);
 
-          /*
-           * Production note for multi-page deployment:
-           * Swap the in-page transition below with window.location.replace("reality.html")
-           * or window.location.replace("infinity.html") so Back & Refresh cannot return to the Gate.
-           */
           if (target === "reality") {
             schedule(() => {
               gateStage.classList.add("is-fading");
@@ -3044,7 +3292,6 @@
           transitionController = null;
           vdState = null;
 
-          // Reset visual states back to Gate
           gateStage.classList.remove("is-fading");
           voidCanvas.classList.remove("is-hidden");
           btnReality.classList.remove("is-dimmed", "is-vanished", "is-connected");
@@ -3069,11 +3316,15 @@
           memberModal.classList.remove("is-open");
           resetPreviewBtn.className = "";
 
-          // Reset Reality navbar to blank Home tab
           realityLinks.forEach((b) => b.classList.toggle("is-active", b.dataset.tab === "home"));
           realityPanels.forEach((p) => p.classList.toggle("is-active", p.dataset.panel === "home"));
 
-          // Reset Tera-Link session
+          // Reset Tera-Link & locked vault session
+          vaultReqId++;
+          unlockedMembers = [];
+          astericaSheet.querySelectorAll(".asterica-slot").forEach((el) => el.remove());
+          astericaCenterTitle.textContent = "Asterica";
+          astericaCenterSub.textContent = "select a pillar";
           astericaUnlocked = false;
           tlBooted = false;
           tlAuthState = "idle";
@@ -3099,7 +3350,6 @@
 
         window.onload = function () {
           initCanvases();
-          buildAstericaGrid();
           renderTether(0);
           if (isExiled()) {
             enterExiledReality();
