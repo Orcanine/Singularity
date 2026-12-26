@@ -27,10 +27,6 @@
     />
     <style>
       
-    #transition-screen,
-    #void-dialogue {
-      -webkit-tap-highlight-color: transparent;
-      }
       /* ----------------------------------------------------------------
        * Design Tokens & Base Reset
        * ---------------------------------------------------------------- */
@@ -381,6 +377,7 @@
         transition: opacity 0.65s ease;
         cursor: pointer;
         user-select: none;
+        -webkit-tap-highlight-color: transparent;
       }
 
       #void-dialogue.is-active {
